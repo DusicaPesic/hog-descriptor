@@ -1,1 +1,61 @@
-# hog-descriptor
+# Parallel Histogram of Oriented Gradients (HOG) – HPC
+
+## 1. Opis problema
+
+Histogram of Oriented Gradients (HOG) je algoritam iz oblasti računarskog vida koji se koristi za ekstrakciju karakteristika iz digitalnih slika. Algoritam se sastoji od više numerički zahtevnih faza, uključujući računanje gradijenata po pikselima, formiranje histograma orijentacija po ćelijama i normalizaciju blokova.
+
+S obzirom na to da se većina operacija može izvršavati nezavisno nad različitim delovima slike, HOG algoritam je pogodan za paralelizaciju i predstavlja primer problema iz oblasti računarstva visokih performansi (HPC).
+
+Cilj ovog projekta biće implementacija sekvencijalne i paralelizovane verzije HOG algoritma u programskim jezicima Python i Rust, kao i analiza skalabilnosti dobijenih rešenja.
+
+---
+
+## 2. Plan implementacije algoritma
+
+Implementacija HOG algoritma biće podeljena u sledeće faze:
+
+### Računanje gradijenata
+Za svaki piksel biće izračunate horizontalna i vertikalna komponenta gradijenta, kao i intenzitet i orijentacija. Ova faza je potpuno lokalna i nezavisna po pikselima.
+
+### Formiranje histograma po ćelijama
+Slika će biti podeljena na ćelije fiksne veličine. Za svaku ćeliju biće formiran histogram orijentacija gradijenata sa unapred definisanim brojem binova.
+
+### Normalizacija blokova
+Više susednih ćelija biće grupisano u blokove, a njihovi histogrami normalizovani kako bi se smanjio uticaj promena osvetljenja i kontrasta.
+
+### Generisanje izlaznih podataka
+Kao rezultat algoritma biće generisan HOG deskriptor za svaku ulaznu sliku, a dobijeni rezultati biće zapisani u datoteku radi naknadne analize i vizualizacije.
+
+## 3. Paralelizacija
+
+### Python implementacija
+
+U Python verziji paralelizacija će biti realizovana korišćenjem `multiprocessing` biblioteke. Slika će biti podeljena na nezavisne regione (po redovima, ćelijama ili blokovima), koji će se obrađivati u zasebnim procesima.
+
+Paralelizovani delovi algoritma obuhvataće:
+- računanje gradijenata
+- izgradnju histograma po ćelijama
+
+Finalna agregacija rezultata (spajanje histograma i normalizacija) biće realizovana sekvencijalno, kako bi se izbegla kompleksna sinhronizacija.
+
+### Rust implementacija
+
+U Rust-u će paralelizacija biti realizovana korišćenjem niti. Svaka nit će obrađivati deo slike ili skup ćelija, dok će se rezultati prikupljati u zajedničke strukture podataka.
+
+Posebna pažnja biće posvećena bezbednom deljenju podataka između niti i minimizaciji sinhronizacije u skladu sa Rust modelom vlasništva.
+
+---
+
+## 4. Plan eksperimenata skaliranja
+
+Za analizu performansi biće sprovedeni eksperimenti jakog i slabog skaliranja.
+
+Kod jakog skaliranja veličina problema će ostati konstantna, dok će se broj korišćenih procesorskih jezgara povećavati. Kod slabog skaliranja veličina problema će rasti proporcionalno broju jezgara, povećavanjem rezolucije slika ili broja ulaznih slika.
+
+Vreme izvršavanja će se meriti za sekvencijalne i paralelizovane verzije, a dobijeni rezultati će se koristiti za izračunavanje ubrzanja i poređenje sa teorijskim modelima.
+
+---
+
+## 5. Vizualizacija i analiza rezultata
+
+Rezultati eksperimenata biće analizirani i vizualizovani u Rust okruženju, pri čemu će fokus biti na merenju i poređenju performansi algoritma po iteracijama, gde iteracije predstavljaju obradu pojedinačnih ulaznih slika.
