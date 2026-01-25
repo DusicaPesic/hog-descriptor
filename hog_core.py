@@ -48,7 +48,7 @@ def compute_gradients(gray: np.ndarray):
     return grad_x, grad_y, magnitude, angle
 
 
-# Add a pixel contribution to a histogram bin (with linear interpolation)
+# Add a pixel contribution to a cell histogram (with linear interpolation)
 def add_pixel_to_histogram(
     cell_hist: np.ndarray,
     mag_value: float,
@@ -56,10 +56,7 @@ def add_pixel_to_histogram(
     num_bins: int,
     bin_width: float,
 ):
-    """
-    Adds a single pixel to a cell histogram using linear interpolation.
-    A portion of the magnitude goes to the lower bin, and the rest goes to the upper bin.
-    """
+
     # e.g., angle=25°, bin_width=20°, 25/20 = 1.25, 75% magnitude adds to lower and 25% to upper bin
     bin_float = ang_value / bin_width
 
@@ -76,7 +73,7 @@ def add_pixel_to_histogram(
     cell_hist[upper_bin] += mag_value * upper_weight
 
 
-# Compute histogram of one cell
+# Compute histogram for a single cell
 def compute_cell_histogram(
     pixel_magnitudes: np.ndarray,
     pixel_angles: np.ndarray,
@@ -96,13 +93,11 @@ def compute_cell_histogram(
 
 
 # Compute histograms for a range of cell rows
+# Returns a 3D array shaped: (num_rows, num_columns, num_bins)
 def compute_cell_histogram_range(
     magnitude, angle, cfg: HOGConfig, row_start: int, row_end: int
 ):
-    """
-    Computes cell histograms for all cells in a range of rows: [row_start, row_end).
-    Returns a 3D array shaped: (num_rows, num_columns, num_bins)
-    """
+
     cell_w = magnitude.shape[1] // cfg.cell_size
 
     # histogram grid: height × width × bins
@@ -161,14 +156,14 @@ def normalize_blocks(cell_hist, cfg: HOGConfig):
 
 # Helpers
 def hog_from_image(image: np.ndarray, cfg: HOGConfig) -> tuple[np.ndarray, dict]:
-    """
-    Full sequential HOG pipeline for a single image:
-    grayscale, gradients, cell histograms, block normalization.
-    Returns (descriptor, state_dict).
-    """
+
+    # convert image to grayscale
     gray = to_grayscale(image)
+
+    # compute gradient magnitudes and orientations
     _, _, magnitude, angle = compute_gradients(gray)
 
+    # compute histograms for all cells in the image
     num_cell_rows = magnitude.shape[0] // cfg.cell_size
     cell_hist = compute_cell_histogram_range(magnitude, angle, cfg, 0, num_cell_rows)
 
@@ -178,6 +173,8 @@ def hog_from_image(image: np.ndarray, cfg: HOGConfig) -> tuple[np.ndarray, dict]
     # plt.title("HOG Cell Histograms")
     # plt.axis("off")
     # plt.show()
+
+    # normalize blocks into final HOG descriptor
     descriptor = normalize_blocks(cell_hist, cfg)
 
     state = {
