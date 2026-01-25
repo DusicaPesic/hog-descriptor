@@ -33,7 +33,6 @@ Kao rezultat algoritma biće generisan HOG deskriptor za svaku ulaznu sliku, a d
 U Python verziji paralelizacija će biti realizovana korišćenjem `multiprocessing` biblioteke. Slika će biti podeljena na nezavisne regione (po redovima, ćelijama ili blokovima), koji će se obrađivati u zasebnim procesima.
 
 Paralelizovani delovi algoritma obuhvataće:
-- računanje gradijenata
 - izgradnju histograma po ćelijama
 
 Finalna agregacija rezultata (spajanje histograma i normalizacija) biće realizovana sekvencijalno, kako bi se izbegla kompleksna sinhronizacija.
