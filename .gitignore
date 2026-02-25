@@ -48,3 +48,4 @@ dist/
 
 # Test cache
 .pytest_cache/
+rust/target/
