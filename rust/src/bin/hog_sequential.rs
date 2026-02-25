@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use walkdir::WalkDir;
 
-use hog_rust::hog_core::{hog_from_image, visualize_cell_histograms, HOGConfig};
+use hog_rust::hog_core::{hog_from_image, HOGConfig};
 
 #[derive(Parser, Debug)]
 #[command(name = "hog_serial", about = "Sequential HOG (Rust)")]
@@ -27,9 +27,6 @@ struct Args {
 
     #[arg(long, default_value_t = 9)]
     bins: usize,
-
-    #[arg(long, default_value_t = false)]
-    vis: bool,
 }
 
 fn load_image_rgb(path: &Path) -> Result<Array3<u8>> {
@@ -124,23 +121,6 @@ fn main() -> Result<()> {
 
         let stem = img_path.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
         save_outputs(&output_dir, stem, &descriptor, &state)?;
-
-        if args.vis {
-            let (vis_bytes, vis_w, vis_h) =
-                visualize_cell_histograms(&cell_hist, cells_y, cells_x, cfg.num_bins);
-
-            let mut gray_img = image::GrayImage::new(vis_w as u32, vis_h as u32);
-            for y in 0..vis_h {
-                for x in 0..vis_w {
-                    let p = vis_bytes[y * vis_w + x];
-                    gray_img.put_pixel(x as u32, y as u32, image::Luma([p]));
-                }
-            }
-            let vis_path = output_dir.join(format!("{stem}_cells.png"));
-            gray_img
-                .save(&vis_path)
-                .with_context(|| format!("Failed to save visualization to {:?}", vis_path))?;
-        }
 
         println!(
             "[SEQ] {} | descriptor_len={} | time={:.4}s",
