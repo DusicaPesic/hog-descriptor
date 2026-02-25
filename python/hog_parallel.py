@@ -15,8 +15,7 @@ from hog_core import (
     compute_cell_histogram_range,
     normalize_blocks,
     save_outputs,
-    asdict,
-    visualize_cell_histograms
+    asdict
 )
 
 
@@ -98,13 +97,6 @@ def hog_parallel(image: np.ndarray, cfg: HOGConfig, workers: int):
     cell_hist = np.zeros((num_cell_rows, num_cell_cols, cfg.num_bins), dtype=np.float32)
     for start_row, partial in parts:
         cell_hist[start_row:start_row + partial.shape[0], :, :] = partial
-
-    # visualize
-    # vis = visualize_cell_histograms(cell_hist)
-    # plt.imshow(vis, cmap='gray')
-    # plt.title("HOG Cell Histograms")
-    # plt.axis("off")
-    # plt.show()
 
     # normalize blocks into final HOG descriptor
     descriptor = normalize_blocks(cell_hist, cfg)

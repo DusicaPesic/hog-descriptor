@@ -167,13 +167,6 @@ def hog_from_image(image: np.ndarray, cfg: HOGConfig) -> tuple[np.ndarray, dict]
     num_cell_rows = magnitude.shape[0] // cfg.cell_size
     cell_hist = compute_cell_histogram_range(magnitude, angle, cfg, 0, num_cell_rows)
 
-    # Visualize
-    # vis = visualize_cell_histograms(cell_hist)
-    # plt.imshow(vis, cmap='gray')
-    # plt.title("HOG Cell Histograms")
-    # plt.axis("off")
-    # plt.show()
-
     # normalize blocks into final HOG descriptor
     descriptor = normalize_blocks(cell_hist, cfg)
 
@@ -215,27 +208,3 @@ def save_outputs(output_dir: Path, stem: str, descriptor: np.ndarray, state: Dic
 import numpy as np
 import matplotlib.pyplot as plt
 
-
-def visualize_cell_histograms(cell_hist: np.ndarray):
-
-    num_cells_y, num_cells_x, num_bins = cell_hist.shape
-
-    h = int(np.ceil(np.sqrt(num_bins)))
-    w = h
-
-    out = np.zeros((num_cells_y * h, num_cells_x * w), dtype=np.float32)
-
-    for cy in range(num_cells_y):
-        for cx in range(num_cells_x):
-            hist = cell_hist[cy, cx]
-
-            hist_norm = hist / (hist.max() + 1e-6)
-
-            padded = np.zeros(h * w)
-            padded[:num_bins] = hist_norm
-
-            patch = padded.reshape(h, w)
-
-            out[cy*h:(cy+1)*h, cx*w:(cx+1)*w] = patch
-
-    return out
