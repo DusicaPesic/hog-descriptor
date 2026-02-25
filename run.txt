@@ -1,0 +1,8 @@
+Rust scaling command:
+cargo run --release --bin hog_scaling -- --input ..\images\picsum_1920x1080 --output .\result\scaling_report.json --strong-workers 1,2,4,8 --weak-workers 1,2,3,4,6 --weak-base-images 10 --strong-images 60 --repeats 3
+
+
+
+Python scaling command:
+python hog_scaling.py --input ..\images\picsum_1920x1080 --output .\result\scaling_report.json --strong-workers 1,2,4,8 --weak-workers 1,2,3,4,6 --weak-base-images 10 --strong-images 60 --repeats 3
+
