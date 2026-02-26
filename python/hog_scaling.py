@@ -43,24 +43,65 @@ def parse_workers_csv(csv: str) -> list[int]:
     return values
 
 
-def run_seq(images: list[np.ndarray], cfg: HOGConfig, repeats: int) -> float:
-    total = 0.0
+def run_seq_samples(images: list[np.ndarray], cfg: HOGConfig, repeats: int) -> list[float]:
+    samples: list[float] = []
     for _ in range(repeats):
         t0 = time.perf_counter()
         for img in images:
             hog_from_image(img, cfg)
-        total += time.perf_counter() - t0
-    return total / repeats
+        samples.append(time.perf_counter() - t0)
+    return samples
 
 
-def run_par(images: list[np.ndarray], cfg: HOGConfig, repeats: int, workers: int) -> float:
-    total = 0.0
+def run_par_samples(images: list[np.ndarray], cfg: HOGConfig, repeats: int, workers: int) -> list[float]:
+    samples: list[float] = []
     for _ in range(repeats):
         t0 = time.perf_counter()
         for img in images:
             hog_parallel(img, cfg, workers=workers)
-        total += time.perf_counter() - t0
-    return total / repeats
+        samples.append(time.perf_counter() - t0)
+    return samples
+
+
+def _percentile(sorted_values: list[float], p: float) -> float:
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    pos = (len(sorted_values) - 1) * p
+    lower = int(np.floor(pos))
+    upper = int(np.ceil(pos))
+    if lower == upper:
+        return sorted_values[lower]
+    frac = pos - lower
+    return sorted_values[lower] * (1.0 - frac) + sorted_values[upper] * frac
+
+
+def timing_stats(samples: list[float]) -> dict:
+    mean = float(np.mean(samples)) if samples else 0.0
+    std = float(np.std(samples)) if samples else 0.0
+    min_v = float(np.min(samples)) if samples else 0.0
+    max_v = float(np.max(samples)) if samples else 0.0
+
+    sorted_samples = sorted(samples)
+    q1 = _percentile(sorted_samples, 0.25)
+    q3 = _percentile(sorted_samples, 0.75)
+    iqr = q3 - q1
+    low = q1 - 1.5 * iqr
+    high = q3 + 1.5 * iqr
+    outliers = [v for v in samples if v < low or v > high]
+
+    return {
+        "mean_s": mean,
+        "std_s": std,
+        "min_s": min_v,
+        "max_s": max_v,
+        "samples_s": samples,
+        "outlier_low_s": low,
+        "outlier_high_s": high,
+        "outliers_s": outliers,
+        "outlier_count": len(outliers),
+    }
 
 
 def main():
@@ -101,20 +142,26 @@ def main():
     images = [load_image(p) for p in paths]
 
     strong_images = images[:strong_count]
-    seq_strong = run_seq(strong_images, cfg, args.repeats)
+    seq_strong_samples = run_seq_samples(strong_images, cfg, args.repeats)
+    seq_strong_stats = timing_stats(seq_strong_samples)
+    seq_strong_mean = seq_strong_stats["mean_s"]
 
     strong_results = []
     for workers in strong_workers:
-        par_t = run_par(strong_images, cfg, args.repeats, workers)
-        speedup = seq_strong / par_t
+        par_samples = run_par_samples(strong_images, cfg, args.repeats, workers)
+        par_stats = timing_stats(par_samples)
+        par_mean = par_stats["mean_s"]
+        speedup = seq_strong_mean / par_mean
         strong_results.append(
             {
                 "workers": workers,
                 "images": strong_count,
-                "t_seq_s": seq_strong,
-                "t_par_s": par_t,
+                "t_seq_s": seq_strong_mean,
+                "t_par_s": par_mean,
                 "speedup": speedup,
                 "efficiency": speedup / workers,
+                "seq_stats": seq_strong_stats,
+                "par_stats": par_stats,
             }
         )
 
@@ -122,17 +169,23 @@ def main():
     for workers in weak_workers:
         n_images = args.weak_base_images * workers
         subset = images[:n_images]
-        seq_t = run_seq(subset, cfg, args.repeats)
-        par_t = run_par(subset, cfg, args.repeats, workers)
-        speedup = seq_t / par_t
+        seq_samples = run_seq_samples(subset, cfg, args.repeats)
+        par_samples = run_par_samples(subset, cfg, args.repeats, workers)
+        seq_stats = timing_stats(seq_samples)
+        par_stats = timing_stats(par_samples)
+        seq_mean = seq_stats["mean_s"]
+        par_mean = par_stats["mean_s"]
+        speedup = seq_mean / par_mean
         weak_results.append(
             {
                 "workers": workers,
                 "images": n_images,
-                "t_seq_s": seq_t,
-                "t_par_s": par_t,
+                "t_seq_s": seq_mean,
+                "t_par_s": par_mean,
                 "speedup": speedup,
                 "efficiency": speedup / workers,
+                "seq_stats": seq_stats,
+                "par_stats": par_stats,
             }
         )
 

@@ -97,28 +97,107 @@ fn parse_workers_csv(csv: &str) -> Result<Vec<usize>> {
     Ok(out)
 }
 
-fn run_seq(images: &[Array3<u8>], cfg: &HOGConfig, repeats: usize) -> f64 {
-    let mut total = 0.0f64;
+fn run_seq_samples(images: &[Array3<u8>], cfg: &HOGConfig, repeats: usize) -> Vec<f64> {
+    let mut samples = Vec::with_capacity(repeats);
     for _ in 0..repeats {
         let t0 = Instant::now();
         for img in images {
             let _ = hog_from_image(img, cfg);
         }
-        total += t0.elapsed().as_secs_f64();
+        samples.push(t0.elapsed().as_secs_f64());
     }
-    total / repeats as f64
+    samples
 }
 
-fn run_par(images: &[Array3<u8>], cfg: &HOGConfig, repeats: usize, workers: usize) -> f64 {
-    let mut total = 0.0f64;
+fn run_par_samples(images: &[Array3<u8>], cfg: &HOGConfig, repeats: usize, workers: usize) -> Vec<f64> {
+    let mut samples = Vec::with_capacity(repeats);
     for _ in 0..repeats {
         let t0 = Instant::now();
         for img in images {
             let _ = hog_from_image_parallel(img, cfg, workers);
         }
-        total += t0.elapsed().as_secs_f64();
+        samples.push(t0.elapsed().as_secs_f64());
     }
-    total / repeats as f64
+    samples
+}
+
+fn mean(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
+fn stddev(values: &[f64], mu: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let var = values
+        .iter()
+        .map(|v| {
+            let d = *v - mu;
+            d * d
+        })
+        .sum::<f64>()
+        / values.len() as f64;
+    var.sqrt()
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let pos = (sorted.len() - 1) as f64 * p;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    if lo == hi {
+        return sorted[lo];
+    }
+    let frac = pos - lo as f64;
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+fn timing_stats_json(samples: &[f64]) -> serde_json::Value {
+    let mu = mean(samples);
+    let sigma = stddev(samples, mu);
+    let min_v = samples
+        .iter()
+        .copied()
+        .reduce(f64::min)
+        .unwrap_or(0.0);
+    let max_v = samples
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .unwrap_or(0.0);
+
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let q1 = percentile(&sorted, 0.25);
+    let q3 = percentile(&sorted, 0.75);
+    let iqr = q3 - q1;
+    let low = q1 - 1.5 * iqr;
+    let high = q3 + 1.5 * iqr;
+    let outliers: Vec<f64> = samples
+        .iter()
+        .copied()
+        .filter(|v| *v < low || *v > high)
+        .collect();
+
+    serde_json::json!({
+        "mean_s": mu,
+        "std_s": sigma,
+        "min_s": min_v,
+        "max_s": max_v,
+        "samples_s": samples,
+        "outlier_low_s": low,
+        "outlier_high_s": high,
+        "outliers_s": outliers,
+        "outlier_count": outliers.len()
+    })
 }
 
 fn main() -> Result<()> {
@@ -167,11 +246,15 @@ fn main() -> Result<()> {
     }
 
     let strong_imgs = &loaded[..strong_count];
-    let seq_strong = run_seq(strong_imgs, &cfg, args.repeats);
+    let seq_strong_samples = run_seq_samples(strong_imgs, &cfg, args.repeats);
+    let seq_strong_stats = timing_stats_json(&seq_strong_samples);
+    let seq_strong = mean(&seq_strong_samples);
 
     let mut strong_results = Vec::new();
     for &w in &strong_workers {
-        let par = run_par(strong_imgs, &cfg, args.repeats, w);
+        let par_samples = run_par_samples(strong_imgs, &cfg, args.repeats, w);
+        let par_stats = timing_stats_json(&par_samples);
+        let par = mean(&par_samples);
         let speedup = seq_strong / par;
         strong_results.push(serde_json::json!({
             "workers": w,
@@ -179,7 +262,9 @@ fn main() -> Result<()> {
             "t_seq_s": seq_strong,
             "t_par_s": par,
             "speedup": speedup,
-            "efficiency": speedup / w as f64
+            "efficiency": speedup / w as f64,
+            "seq_stats": seq_strong_stats.clone(),
+            "par_stats": par_stats
         }));
     }
 
@@ -187,8 +272,12 @@ fn main() -> Result<()> {
     for &w in &weak_workers {
         let n = args.weak_base_images * w;
         let subset = &loaded[..n];
-        let seq = run_seq(subset, &cfg, args.repeats);
-        let par = run_par(subset, &cfg, args.repeats, w);
+        let seq_samples = run_seq_samples(subset, &cfg, args.repeats);
+        let par_samples = run_par_samples(subset, &cfg, args.repeats, w);
+        let seq_stats = timing_stats_json(&seq_samples);
+        let par_stats = timing_stats_json(&par_samples);
+        let seq = mean(&seq_samples);
+        let par = mean(&par_samples);
         let speedup = seq / par;
         weak_results.push(serde_json::json!({
             "workers": w,
@@ -196,7 +285,9 @@ fn main() -> Result<()> {
             "t_seq_s": seq,
             "t_par_s": par,
             "speedup": speedup,
-            "efficiency": speedup / w as f64
+            "efficiency": speedup / w as f64,
+            "seq_stats": seq_stats,
+            "par_stats": par_stats
         }));
     }
 
