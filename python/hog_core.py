@@ -1,11 +1,10 @@
 from __future__ import annotations
 import numpy as np
 import json
+from multiprocessing import Pool, cpu_count
 from dataclasses import dataclass, asdict
 from typing import Dict, Any
 from pathlib import Path
-import matplotlib.pyplot as plt
-import math
 
 
 # HOG Configuration
@@ -125,6 +124,76 @@ def compute_cell_histogram_range(
     return hist
 
 
+def split_ranges(total_rows: int, chunks: int) -> list[tuple[int, int]]:
+    if total_rows <= 0:
+        return []
+
+    chunks = max(1, min(chunks, total_rows))
+    chunk_size = total_rows // chunks
+    extra = total_rows % chunks
+
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    for i in range(chunks):
+        size = chunk_size + (1 if i < extra else 0)
+        end = start + size
+        if start != end:
+            ranges.append((start, end))
+        start = end
+    return ranges
+
+
+def _compute_gradients_range(
+    gray_f32: np.ndarray, row_start: int, row_end: int
+) -> tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    padded = np.pad(gray_f32, ((1, 1), (1, 1)), mode="edge")
+    local_start = row_start
+    local_end = row_end
+    grad_x = padded[local_start + 1 : local_end + 1, 2:] - padded[local_start + 1 : local_end + 1, :-2]
+    grad_y = padded[local_start + 2 : local_end + 2, 1:-1] - padded[local_start : local_end, 1:-1]
+    magnitude = np.sqrt(grad_x**2 + grad_y**2)
+    angle = np.degrees(np.arctan2(grad_y, grad_x)) % 360
+    return row_start, grad_x.astype(np.float32), grad_y.astype(np.float32), magnitude.astype(np.float32), angle.astype(np.float32)
+
+
+def _worker_gradients(args):
+    gray_f32, row_start, row_end = args
+    return _compute_gradients_range(gray_f32, row_start, row_end)
+
+
+def _worker_cells(args):
+    magnitude, angle, cfg_dict, row_start, row_end = args
+    cfg = HOGConfig(**cfg_dict)
+    partial_hist = compute_cell_histogram_range(magnitude, angle, cfg, row_start, row_end)
+    return row_start, partial_hist
+
+
+def normalize_blocks_range(cell_hist: np.ndarray, cfg: HOGConfig, row_start: int, row_end: int) -> np.ndarray:
+    num_cells_y, num_cells_x, num_bins = cell_hist.shape
+    bs = cfg.block_size
+    blocks_x = num_cells_x - bs + 1
+    if blocks_x <= 0 or row_end <= row_start:
+        return np.zeros((0,), dtype=np.float32)
+
+    descriptor_parts = []
+    for by in range(row_start, row_end):
+        for bx in range(blocks_x):
+            block = cell_hist[by : by + bs, bx : bx + bs].reshape(-1).astype(np.float32)
+            norm = np.sqrt(np.sum(block * block) + cfg.eps)
+            descriptor_parts.append(block / norm)
+
+    if not descriptor_parts:
+        return np.zeros((0,), dtype=np.float32)
+    return np.concatenate(descriptor_parts).astype(np.float32)
+
+
+def _worker_blocks(args):
+    cell_hist, cfg_dict, row_start, row_end = args
+    cfg = HOGConfig(**cfg_dict)
+    partial_desc = normalize_blocks_range(cell_hist, cfg, row_start, row_end)
+    return row_start, partial_desc
+
+
 # Block normalization
 def normalize_blocks(cell_hist, cfg: HOGConfig):
 
@@ -149,9 +218,9 @@ def normalize_blocks(cell_hist, cfg: HOGConfig):
             descriptor_parts.append(block_normalized)
 
     # concatenate all normalized blocks into final HOG descriptor (1D)
-    descriptor = np.concatenate(descriptor_parts)
-
-    return descriptor
+    if not descriptor_parts:
+        return np.zeros((0,), dtype=np.float32)
+    return np.concatenate(descriptor_parts).astype(np.float32)
 
 
 # Helpers
@@ -191,6 +260,98 @@ def hog_from_image(image: np.ndarray, cfg: HOGConfig) -> tuple[np.ndarray, dict]
     return descriptor, state
 
 
+def hog_from_image_parallel(image: np.ndarray, cfg: HOGConfig, workers: int = 0) -> tuple[np.ndarray, dict]:
+    gray = to_grayscale(image)
+    gray_f32 = gray.astype(np.float32)
+    h, w = gray_f32.shape
+
+    workers_used = workers or cpu_count()
+    workers_used = max(1, min(workers_used, h))
+
+    cfg_dict = {
+        "cell_size": cfg.cell_size,
+        "block_size": cfg.block_size,
+        "num_bins": cfg.num_bins,
+        "eps": cfg.eps,
+    }
+
+    grad_ranges = split_ranges(h, workers_used)
+
+    with Pool(processes=workers_used) as pool:
+        grad_tasks = [(gray_f32, s, e) for (s, e) in grad_ranges]
+        grad_parts = pool.map(_worker_gradients, grad_tasks)
+        grad_parts.sort(key=lambda x: x[0])
+
+        gx = np.zeros((h, w), dtype=np.float32)
+        gy = np.zeros((h, w), dtype=np.float32)
+        magnitude = np.zeros((h, w), dtype=np.float32)
+        angle = np.zeros((h, w), dtype=np.float32)
+
+        for start_row, gx_part, gy_part, mag_part, ang_part in grad_parts:
+            rows = gx_part.shape[0]
+            end_row = start_row + rows
+            gx[start_row:end_row, :] = gx_part
+            gy[start_row:end_row, :] = gy_part
+            magnitude[start_row:end_row, :] = mag_part
+            angle[start_row:end_row, :] = ang_part
+
+        num_cell_rows = magnitude.shape[0] // cfg.cell_size
+        num_cell_cols = magnitude.shape[1] // cfg.cell_size
+
+        cell_workers = max(1, min(workers_used, max(1, num_cell_rows)))
+        cell_ranges = split_ranges(num_cell_rows, cell_workers)
+
+        if cell_ranges:
+            cell_tasks = [(magnitude, angle, cfg_dict, s, e) for (s, e) in cell_ranges]
+            cell_parts = pool.map(_worker_cells, cell_tasks)
+            cell_parts.sort(key=lambda x: x[0])
+
+            cell_hist = np.zeros((num_cell_rows, num_cell_cols, cfg.num_bins), dtype=np.float32)
+            for start_row, partial in cell_parts:
+                cell_hist[start_row : start_row + partial.shape[0], :, :] = partial
+        else:
+            cell_hist = np.zeros((num_cell_rows, num_cell_cols, cfg.num_bins), dtype=np.float32)
+
+        blocks_y = num_cell_rows - cfg.block_size + 1
+        if blocks_y > 0:
+            block_workers = max(1, min(workers_used, blocks_y))
+            block_ranges = split_ranges(blocks_y, block_workers)
+            block_tasks = [(cell_hist, cfg_dict, s, e) for (s, e) in block_ranges]
+            block_parts = pool.map(_worker_blocks, block_tasks)
+            block_parts.sort(key=lambda x: x[0])
+            descriptor = np.concatenate([p for _, p in block_parts]).astype(np.float32)
+        else:
+            block_ranges = []
+            descriptor = np.zeros((0,), dtype=np.float32)
+
+    state = {
+        "phases": {
+            "gradients_parallel": {
+                "workers": int(workers_used),
+                "ranges": [list(r) for r in grad_ranges],
+                "mean_magnitude": float(np.mean(magnitude)) if magnitude.size else 0.0,
+                "max_magnitude": float(np.max(magnitude)) if magnitude.size else 0.0,
+            },
+            "cells_parallel": {
+                "workers": int(cell_workers),
+                "ranges": [list(r) for r in cell_ranges],
+                "cell_hist_shape": list(cell_hist.shape),
+                "hist_sum": float(np.sum(cell_hist)),
+                "hist_max": float(np.max(cell_hist)) if cell_hist.size else 0.0,
+            },
+            "blocks_parallel": {
+                "workers": int(max(1, min(workers_used, max(1, blocks_y)))) if blocks_y > 0 else 0,
+                "ranges": [list(r) for r in block_ranges],
+                "descriptor_length": int(descriptor.size),
+                "descriptor_l2": float(np.linalg.norm(descriptor)) if descriptor.size else 0.0,
+            },
+        },
+        "config": asdict(cfg),
+    }
+
+    return descriptor, state
+
+
 def save_outputs(output_dir: Path, stem: str, descriptor: np.ndarray, state: Dict[str, Any]) -> None:
     """
     Saves:
@@ -203,8 +364,4 @@ def save_outputs(output_dir: Path, stem: str, descriptor: np.ndarray, state: Dic
 
     with (output_dir / f"{stem}_state.json").open("w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
-
-
-import numpy as np
-import matplotlib.pyplot as plt
 
