@@ -30,12 +30,15 @@ Kao rezultat algoritma biće generisan HOG deskriptor za svaku ulaznu sliku, a d
 
 ### Python implementacija
 
-U Python verziji paralelizacija će biti realizovana korišćenjem `multiprocessing` biblioteke. Slika će biti podeljena na nezavisne regione (po redovima, ćelijama ili blokovima), koji će se obrađivati u zasebnim procesima.
+U Python verziji paralelizacija je realizovana korišćenjem multiprocessing biblioteke. Slika je podeljena na nezavisne regione (po redovima), koji se obrađuju u zasebnim procesima.
 
-Paralelizovani delovi algoritma obuhvataće:
-- izgradnju histograma po ćelijama
+Paralelizovani delovi algoritma obuhvataju:
 
-Finalna agregacija rezultata (spajanje histograma i normalizacija) biće realizovana sekvencijalno, kako bi se izbegla kompleksna sinhronizacija.
+  - računanje gradijenata po opsezima redova
+  - izgradnju histograma po ćelijama
+  - normalizaciju blokova po opsezima blok-redova
+    
+Nakon toga se parcijalni rezultati spajaju u finalni histogram i deskriptor. Agregacija je organizovana tako da je redosled deterministički (sortiranje po početnom indeksu opsega), dok je sama obrada dominantno paralelna.
 
 ### Rust implementacija
 
