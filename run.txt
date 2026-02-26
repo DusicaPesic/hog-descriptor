@@ -1,8 +1,10 @@
 Rust scaling command:
-cargo run --release --bin hog_scaling -- --input ..\images\picsum_1920x1080 --output .\result\scaling_report.json --strong-workers 1,2,4,8 --weak-workers 1,2,3,4,6 --weak-base-images 10 --strong-images 60 --repeats 3
+cargo run --release --bin hog_scaling -- --input ..\images30 --output .\result\scaling_report_30.json --strong-workers 1,2,4,8 --weak-workers 1,2,3 --weak-base-images 10 --strong-images 30 --repeats 30
+
 
 
 
 Python scaling command:
-python hog_scaling.py --input ..\images\picsum_1920x1080 --output .\result\scaling_report.json --strong-workers 1,2,4,8 --weak-workers 1,2,3,4,6 --weak-base-images 10 --strong-images 60 --repeats 3
+python hog_scaling.py --input ..\images30 --output .\result\scaling_report_30.json --strong-workers 1,2,4,8 --weak-workers 1,2,3 --weak-base-images 10 --strong-images 30 --repeats 30
+
 
