@@ -96,6 +96,117 @@ pub fn compute_gradients(gray_u8: &Array2<u8>) -> (Array2<f32>, Array2<f32>, Arr
     (gx, gy, mag, ang)
 }
 
+// Compute gradients for row range [row_start, row_end).
+// Returns (start_row, gx_part, gy_part, mag_part, ang_part).
+fn compute_gradients_range(
+    gray: &Array2<f32>,
+    row_start: usize,
+    row_end: usize,
+) -> (usize, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+    let w = gray.shape()[1];
+    let rows = row_end - row_start;
+
+    let mut gx = vec![0.0f32; rows * w];
+    let mut gy = vec![0.0f32; rows * w];
+    let mut mag = vec![0.0f32; rows * w];
+    let mut ang = vec![0.0f32; rows * w];
+
+    for y in row_start..row_end {
+        for x in 0..w {
+            let y_i = y as isize;
+            let x_i = x as isize;
+
+            let left = get_edge(gray, y_i, x_i - 1);
+            let right = get_edge(gray, y_i, x_i + 1);
+            let up = get_edge(gray, y_i - 1, x_i);
+            let down = get_edge(gray, y_i + 1, x_i);
+
+            let dx = right - left;
+            let dy = down - up;
+
+            let local_y = y - row_start;
+            let idx = local_y * w + x;
+            gx[idx] = dx;
+            gy[idx] = dy;
+
+            let m = (dx * dx + dy * dy).sqrt();
+            mag[idx] = m;
+
+            let mut a = (dy.atan2(dx) * 180.0 / PI) % 360.0;
+            if a < 0.0 {
+                a += 360.0;
+            }
+            ang[idx] = a;
+        }
+    }
+
+    (row_start, gx, gy, mag, ang)
+}
+
+/// Parallel: compute gradients across row ranges.
+pub fn compute_gradients_parallel(
+    gray_u8: &Array2<u8>,
+    workers: usize,
+) -> (Array2<f32>, Array2<f32>, Array2<f32>, Array2<f32>) {
+    let h = gray_u8.shape()[0];
+    let w = gray_u8.shape()[1];
+
+    let gray = gray_u8.mapv(|v| v as f32);
+
+    if h == 0 || w == 0 {
+        return (
+            Array2::<f32>::zeros((h, w)),
+            Array2::<f32>::zeros((h, w)),
+            Array2::<f32>::zeros((h, w)),
+            Array2::<f32>::zeros((h, w)),
+        );
+    }
+
+    let workers = workers.clamp(1, h);
+    let ranges = split_ranges(h, workers);
+    let (tx, rx) = mpsc::channel::<(usize, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>();
+
+    thread::scope(|scope| {
+        let gray_ref = &gray;
+        for (s, e) in ranges.iter().copied() {
+            let tx = tx.clone();
+            scope.spawn(move || {
+                let part = compute_gradients_range(gray_ref, s, e);
+                let _ = tx.send(part);
+            });
+        }
+        drop(tx);
+    });
+
+    let mut parts: Vec<(usize, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)> =
+        Vec::with_capacity(ranges.len());
+    for msg in rx {
+        parts.push(msg);
+    }
+    parts.sort_by_key(|(start, _, _, _, _)| *start);
+
+    let mut gx = Array2::<f32>::zeros((h, w));
+    let mut gy = Array2::<f32>::zeros((h, w));
+    let mut mag = Array2::<f32>::zeros((h, w));
+    let mut ang = Array2::<f32>::zeros((h, w));
+
+    for (start_row, gx_part, gy_part, mag_part, ang_part) in parts {
+        let rows = gx_part.len() / w;
+        for local_y in 0..rows {
+            let yy = start_row + local_y;
+            let src_start = local_y * w;
+            for x in 0..w {
+                gx[[yy, x]] = gx_part[src_start + x];
+                gy[[yy, x]] = gy_part[src_start + x];
+                mag[[yy, x]] = mag_part[src_start + x];
+                ang[[yy, x]] = ang_part[src_start + x];
+            }
+        }
+    }
+
+    (gx, gy, mag, ang)
+}
+
 fn add_pixel_to_histogram(cell_hist: &mut [f32], mag_value: f32, ang_value_deg_0_180: f32, num_bins: usize) {
     let bin_width = 180.0 / num_bins as f32;
 
@@ -280,6 +391,9 @@ pub fn compute_cell_histograms_parallel(
 pub fn normalize_blocks(cell_hist: &[f32], cells_y: usize, cells_x: usize, cfg: &HOGConfig) -> Vec<f32> {
     let bins = cfg.num_bins;
     let bs = cfg.block_size;
+    if cells_y < bs || cells_x < bs {
+        return vec![];
+    }
 
     let mut descriptor: Vec<f32> = Vec::new();
 
@@ -313,6 +427,95 @@ pub fn normalize_blocks(cell_hist: &[f32], cells_y: usize, cells_x: usize, cfg: 
     descriptor
 }
 
+// Normalize block rows for by in [by_start, by_end).
+fn normalize_blocks_range(
+    cell_hist: &[f32],
+    cells_x: usize,
+    cfg: &HOGConfig,
+    by_start: usize,
+    by_end: usize,
+) -> Vec<f32> {
+    let bins = cfg.num_bins;
+    let bs = cfg.block_size;
+    let blocks_x = cells_x - bs + 1;
+    let block_len = bs * bs * bins;
+
+    let mut out = Vec::with_capacity((by_end - by_start) * blocks_x * block_len);
+
+    for by in by_start..by_end {
+        for bx in 0..blocks_x {
+            let mut block: Vec<f32> = Vec::with_capacity(block_len);
+
+            for dy in 0..bs {
+                for dx in 0..bs {
+                    let cy = by + dy;
+                    let cx = bx + dx;
+                    let base = (cy * cells_x + cx) * bins;
+                    block.extend_from_slice(&cell_hist[base..base + bins]);
+                }
+            }
+
+            let mut sum_sq = 0.0f32;
+            for &v in &block {
+                sum_sq += v * v;
+            }
+            let norm = (sum_sq + cfg.eps).sqrt();
+            for v in block.iter_mut() {
+                *v /= norm;
+            }
+            out.extend_from_slice(&block);
+        }
+    }
+
+    out
+}
+
+/// Parallel: block normalization across block-row ranges.
+pub fn normalize_blocks_parallel(
+    cell_hist: &[f32],
+    cells_y: usize,
+    cells_x: usize,
+    cfg: &HOGConfig,
+    workers: usize,
+) -> Vec<f32> {
+    let bins = cfg.num_bins;
+    let bs = cfg.block_size;
+    if cells_y < bs || cells_x < bs {
+        return vec![];
+    }
+
+    let blocks_y = cells_y - bs + 1;
+    let blocks_x = cells_x - bs + 1;
+    let block_len = bs * bs * bins;
+
+    let workers = workers.clamp(1, blocks_y);
+    let ranges = split_ranges(blocks_y, workers);
+    let (tx, rx) = mpsc::channel::<(usize, Vec<f32>)>();
+
+    thread::scope(|scope| {
+        for (s, e) in ranges.iter().copied() {
+            let tx = tx.clone();
+            scope.spawn(move || {
+                let part = normalize_blocks_range(cell_hist, cells_x, cfg, s, e);
+                let _ = tx.send((s, part));
+            });
+        }
+        drop(tx);
+    });
+
+    let mut parts: Vec<(usize, Vec<f32>)> = Vec::with_capacity(ranges.len());
+    for msg in rx {
+        parts.push(msg);
+    }
+    parts.sort_by_key(|(start, _)| *start);
+
+    let mut descriptor = Vec::with_capacity(blocks_y * blocks_x * block_len);
+    for (_, part) in parts {
+        descriptor.extend_from_slice(&part);
+    }
+    descriptor
+}
+
 /// Full HOG pipeline (sequential)
 pub fn hog_from_image(image: &Array3<u8>, cfg: &HOGConfig) -> (Vec<f32>, Vec<f32>, usize, usize) {
     let gray = to_grayscale(image);
@@ -330,10 +533,10 @@ pub fn hog_from_image_parallel(
     workers: usize,
 ) -> (Vec<f32>, Vec<f32>, usize, usize, Vec<(usize, usize)>) {
     let gray = to_grayscale(image);
-    let (_gx, _gy, mag, ang) = compute_gradients(&gray);
+    let (_gx, _gy, mag, ang) = compute_gradients_parallel(&gray, workers);
     let (cell_hist, cells_y, cells_x, ranges) =
         compute_cell_histograms_parallel(&mag, &ang, cfg, workers);
-    let descriptor = normalize_blocks(&cell_hist, cells_y, cells_x, cfg);
+    let descriptor = normalize_blocks_parallel(&cell_hist, cells_y, cells_x, cfg, workers);
     (descriptor, cell_hist, cells_y, cells_x, ranges)
 }
 
