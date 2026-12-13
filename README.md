@@ -61,3 +61,73 @@ Vreme izvršavanja će se meriti za sekvencijalne i paralelizovane verzije, a do
 ## 5. Vizualizacija i analiza rezultata
 
 Rezultati eksperimenata biće analizirani i vizualizovani u Rust okruženju, pri čemu će fokus biti na merenju i poređenju performansi algoritma po iteracijama, gde iteracije predstavljaju obradu pojedinačnih ulaznih slika.
+
+---
+
+## 6. Plan proširenja projekta za diplomski rad
+
+### 6.1. Cilj diplomskog rada
+
+Cilj diplomskog rada je implementacija i komparativna analiza različitih strategija paralelizacije algoritma Histogram of Oriented Gradients (HOG) u višejezgarnim računarskim sistemima, korišćenjem programskog jezika Rust.
+
+Proširenje projekta zasnivaće se na postojećoj Rust implementaciji HOG algoritma, sa fokusom na istraživanje uticaja različitih načina podele podataka i raspodele računarskih resursa na performanse i skalabilnost algoritma.
+
+### 6.2. Strategije paralelizacije
+
+Pored sekvencijalne implementacije, koja će služiti kao referentna verzija, biće implementirane i analizirane sledeće strategije paralelizacije:
+
+- **Paralelizacija po redovima (Row-based parallelization)** – podela slike na horizontalne regione, pri čemu svaka nit obrađuje određeni opseg redova.
+
+- **Paralelizacija po dvodimenzionalnim regionima (Tile-based parallelization)** – podela slike na manje pravougaone regione, uz analizu uticaja njihove veličine na performanse algoritma.
+
+- **Paralelizacija po slikama (Image-level parallelization)** – istovremena obrada više nezavisnih ulaznih slika, pri čemu svaka nit izvršava kompletan HOG algoritam nad dodeljenom slikom.
+
+- **Hibridna paralelizacija (Hybrid parallelization)** – kombinovanje paralelizacije unutar pojedinačne slike sa istovremenom obradom više slika, uz kontrolisanu raspodelu dostupnih računarskih resursa.
+
+
+### 6.3. Plan eksperimenata
+
+Istraživanje će obuhvatiti analizu uticaja sledećih parametara na performanse implementiranih rešenja:
+
+- rezolucije ulaznih slika;
+- broja ulaznih slika;
+- broja korišćenih niti;
+- granularnosti paralelizacije (veličine regiona);
+- raspodele niti kod hibridne paralelizacije;
+- različitosti rezolucija slika unutar ulaznog skupa podataka.
+
+Eksperimentalna evaluacija biće sprovedena kroz eksperimente jakog i slabog skaliranja za sve implementirane strategije paralelizacije.
+
+
+### 6.4. Metrike za evaluaciju performansi
+
+Za komparativnu analizu implementiranih rešenja biće korišćene sledeće metrike:
+
+- ukupno vreme izvršavanja (Execution Time);
+- ubrzanje (Speedup);
+- paralelna efikasnost (Parallel Efficiency);
+- propusnost sistema (Throughput);
+- vreme obrade pojedinačne slike (Latency).
+
+Radi obezbeđivanja objektivnog poređenja, sve implementacije koristiće iste parametre HOG algoritma, iste ulazne podatke i iste eksperimentalne uslove, uz proveru numeričke ekvivalentnosti generisanih deskriptora.
+
+### 6.5. Vizualizacija i analiza rezultata
+
+Rezultati eksperimenata biće analizirani i vizualizovani u Rust okruženju.
+
+Vizualizacija će obuhvatiti poređenje vremena izvršavanja, ubrzanja, paralelne efikasnosti i ostalih definisanih metrika za različite strategije paralelizacije, u zavisnosti od karakteristika ulaznih podataka i broja korišćenih niti.
+
+Posebna pažnja biće posvećena analizi odnosa između vremena obrade pojedinačne slike i ukupne propusnosti sistema.
+
+### 6.6. Očekivani rezultati i doprinos diplomskog rada
+
+Na osnovu dobijenih eksperimentalnih rezultata biće:
+
+- identifikovane prednosti i ograničenja pojedinačnih strategija paralelizacije;
+- analiziran uticaj karakteristika ulaznih podataka na performanse algoritma;
+- utvrđen uticaj granularnosti paralelizacije na performanse i skalabilnost algoritma;
+- izvršeno poređenje paralelizacije unutar pojedinačne slike, paralelizacije između slika i njihove hibridne kombinacije;
+- formirane preporuke za izbor odgovarajuće strategije paralelizacije u zavisnosti od karakteristika ulaznih podataka i dostupnih računarskih resursa.
+
+Krajnji cilj istraživanja jeste utvrđivanje uslova pod kojima pojedinačne strategije paralelizacije ostvaruju najbolje performanse, kao i formiranje smernica za efikasno paralelno izvršavanje HOG algoritma u višejezgarnim računarskim sistemima.
+
